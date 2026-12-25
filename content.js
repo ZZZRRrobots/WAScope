@@ -95,7 +95,7 @@
       changedRows.forEach(updateRow);
     });
 
-    rootObserver.observe(root, { childList: true, subtree: true });
+    rootObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
     rowsWithin(root).forEach(updateRow);
     if (settingsReady) {
       root.classList.remove("wascope-initializing");
