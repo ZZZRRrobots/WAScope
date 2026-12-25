@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WAScope</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="mark">W</div>
+      <div>
+        <h1>WAScope</h1>
+        <p class="subtitle">Your WhatsApp chat filter</p>
+      </div>
+      <span id="status" class="status">Connecting…</span>
+    </header>
+
+    <section class="profile-row">
+      <label for="profileSelect">Profile</label>
+      <select id="profileSelect">
+        <option value="">Current selection</option>
+      </select>
+      <button id="saveProfile" class="secondary" type="button">Save</button>
+    </section>
+
+    <section class="toolbar">
+      <input id="search" type="search" placeholder="Find a chat…" autocomplete="off">
+      <button id="refresh" class="icon-button" type="button" title="Refresh chats" aria-label="Refresh chats">↻</button>
+    </section>
+
+    <div class="list-heading">
+      <span>Chats</span>
+      <span id="count">0 selected</span>
+    </div>
+    <div id="chatList" class="chat-list">
+      <p class="empty">Open WhatsApp Web to load your chats.</p>
+    </div>
+
+    <footer>
+      <button id="showAll" class="secondary" type="button">Show all</button>
+      <button id="apply" class="primary" type="button">Apply filter</button>
+    </footer>
+    <p class="note">WAScope only hides chat rows visually on this device. It does not lock chats or hide notifications, search results, or other WhatsApp views.</p>
+    <p id="message" class="message" role="status"></p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
