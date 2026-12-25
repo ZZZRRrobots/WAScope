@@ -17,6 +17,7 @@
     style.id = STYLE_ID;
     style.textContent =
       '.wascope-hidden-chat{display:none!important}' +
+      '.wascope-hidden-archived{display:none!important}' +
       '.wascope-initializing [data-testid="cell-frame-container"],' +
       '.wascope-initializing [role="listitem"]{visibility:hidden!important}';
     (document.documentElement || document.head)?.appendChild(style);
@@ -52,10 +53,38 @@
     return { key, name };
   }
 
+  function isArchivedEntry(element) {
+    const testId = (element.getAttribute("data-testid") || "").toLowerCase();
+    const aria = (element.getAttribute("aria-label") || "").trim().toLowerCase();
+    const title = (element.getAttribute("title") || "").trim().toLowerCase();
+    const text = (element.innerText || element.textContent || "").trim().toLowerCase();
+    return testId.includes("archived") ||
+      aria === "archived" || aria === "archived chats" ||
+      title === "archived" || title === "archived chats" ||
+      text === "archived" || text === "archived chats";
+  }
+
+  function updateArchivedEntries(root = activeRoot) {
+    if (!root) return;
+    const candidates = root.querySelectorAll(
+      '[data-testid*="archived" i], [aria-label*="archived" i], [title*="archived" i], [role="button"], [role="listitem"]'
+    );
+    for (const element of candidates) {
+      if (!isArchivedEntry(element)) continue;
+      const target = element.closest(ROW_SELECTOR) || element;
+      target.classList.add("wascope-hidden-archived");
+    }
+  }
+
   function updateRow(row) {
     if (!(row instanceof Element)) return;
+    if (isArchivedEntry(row)) {
+      row.classList.add("wascope-hidden-archived");
+      return;
+    }
     const info = getChatInfo(row);
     if (!info) return;
+    // Self-chat uses the same allowlist rule as every other chat.
     const shouldHide = settingsReady && enabled && !allowed.has(info.key);
     if (row.classList.contains("wascope-hidden-chat") !== shouldHide) {
       row.classList.toggle("wascope-hidden-chat", shouldHide);
@@ -77,9 +106,11 @@
     for (const [parent, entries] of groups) {
       const firstUnpinned = entries.find((entry) => !entry.pinned)?.row;
       if (!firstUnpinned) continue;
+      // A pinned row needs moving only when it currently sits AFTER the
+      // first unpinned row. The old comparison checked the opposite direction.
       for (const entry of entries) {
         if (entry.pinned && entry.row !== firstUnpinned &&
-            entry.row.compareDocumentPosition(firstUnpinned) & Node.DOCUMENT_POSITION_FOLLOWING) {
+            (firstUnpinned.compareDocumentPosition(entry.row) & Node.DOCUMENT_POSITION_FOLLOWING)) {
           parent.insertBefore(entry.row, firstUnpinned);
         }
       }
@@ -117,11 +148,13 @@
         }
       }
       changedRows.forEach(updateRow);
+      updateArchivedEntries(activeRoot);
       if (changedRows.size) pinAllowedChats();
     });
 
     rootObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
     rowsWithin(root).forEach(updateRow);
+    updateArchivedEntries(root);
     if (settingsReady) {
       root.classList.remove("wascope-initializing");
       rowsWithin(root).forEach(updateRow);
@@ -132,6 +165,7 @@
     attachRoot();
     if (!activeRoot) return;
     rowsWithin(activeRoot).forEach(updateRow);
+    updateArchivedEntries(activeRoot);
     if (settingsReady) {
       activeRoot.classList.remove("wascope-initializing");
       pinAllowedChats();
