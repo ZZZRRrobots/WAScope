@@ -62,6 +62,30 @@
     }
   }
 
+  // Move allowed chats ahead of other chat rows without rebuilding or cloning them.
+  // This keeps their original click handlers and WhatsApp row contents intact.
+  function pinAllowedChats() {
+    if (!settingsReady || !enabled || !activeRoot) return;
+    const groups = new Map();
+    for (const row of rowsWithin(activeRoot)) {
+      const info = getChatInfo(row);
+      if (!info || !row.parentElement) continue;
+      if (!groups.has(row.parentElement)) groups.set(row.parentElement, []);
+      groups.get(row.parentElement).push({ row, pinned: allowed.has(info.key) });
+    }
+
+    for (const [parent, entries] of groups) {
+      const firstUnpinned = entries.find((entry) => !entry.pinned)?.row;
+      if (!firstUnpinned) continue;
+      for (const entry of entries) {
+        if (entry.pinned && entry.row !== firstUnpinned &&
+            entry.row.compareDocumentPosition(firstUnpinned) & Node.DOCUMENT_POSITION_FOLLOWING) {
+          parent.insertBefore(entry.row, firstUnpinned);
+        }
+      }
+    }
+  }
+
   function processTree(node) {
     if (!(node instanceof Element)) return;
     const ownRow = node.matches(ROW_SELECTOR) ? node : node.closest(ROW_SELECTOR);
@@ -93,6 +117,7 @@
         }
       }
       changedRows.forEach(updateRow);
+      if (changedRows.size) pinAllowedChats();
     });
 
     rootObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
@@ -107,7 +132,10 @@
     attachRoot();
     if (!activeRoot) return;
     rowsWithin(activeRoot).forEach(updateRow);
-    if (settingsReady) activeRoot.classList.remove("wascope-initializing");
+    if (settingsReady) {
+      activeRoot.classList.remove("wascope-initializing");
+      pinAllowedChats();
+    }
   }
 
   function scanChats() {
