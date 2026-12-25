@@ -3,35 +3,42 @@
   window.__wascopeLoaded = true;
 
   const STYLE_ID = "wascope-filter-style";
-  const ROW_SELECTORS = [
-    '[data-testid="cell-frame-container"]',
-    '[role="listitem"]'
-  ];
-  let observer;
-  let refreshTimer;
+  const ROW_SELECTOR = '[data-testid="cell-frame-container"], [role="listitem"]';
   let allowed = new Set();
   let enabled = false;
+  let settingsReady = false;
+  let activeRoot = null;
+  let rootObserver = null;
+  let documentObserver = null;
 
-  function chatContainer() {
-    return document.querySelector('[aria-label="Chat list"]') ||
-      document.querySelector('[data-testid="chat-list"]') ||
-      document.querySelector('#pane-side');
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent =
+      '.wascope-hidden-chat{display:none!important}' +
+      '.wascope-initializing [data-testid="cell-frame-container"],' +
+      '.wascope-initializing [role="listitem"]{visibility:hidden!important}';
+    (document.documentElement || document.head)?.appendChild(style);
   }
 
-  function findRows() {
-    const root = chatContainer();
+  function chatContainer() {
+    return document.querySelector('#pane-side') ||
+      document.querySelector('[data-testid="chat-list"]') ||
+      document.querySelector('[aria-label="Chat list"]');
+  }
+
+  function rowsWithin(root) {
     if (!root) return [];
-    const found = new Set();
-    for (const selector of ROW_SELECTORS) {
-      root.querySelectorAll(selector).forEach((row) => {
-        if (row.closest('#pane-side') || root.contains(row)) found.add(row);
-      });
-    }
-    return [...found].filter((row) => row.querySelector('[title], [dir="auto"]'));
+    const rows = [];
+    if (root.matches?.(ROW_SELECTOR)) rows.push(root);
+    root.querySelectorAll?.(ROW_SELECTOR).forEach((row) => rows.push(row));
+    return rows;
   }
 
   function getChatInfo(row) {
-    const titleNode = row.querySelector('[title]') ||
+    const titleNode = row.querySelector('[data-testid="cell-frame-title"] [title]') ||
+      row.querySelector('span[title]') ||
       row.querySelector('[dir="auto"]');
     const name = (titleNode?.getAttribute("title") || titleNode?.textContent || "")
       .trim().replace(/\s+/g, " ");
@@ -39,53 +46,90 @@
 
     const stableId = row.getAttribute("data-id") ||
       row.querySelector("[data-id]")?.getAttribute("data-id");
-    const key = stableId ? "id:" + stableId : "name:" + name.toLocaleLowerCase();
+    const key = stableId
+      ? "id:" + stableId
+      : "name:" + name.toLocaleLowerCase();
     return { key, name };
   }
 
-  function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = '.wascope-hidden-chat { display: none !important; }';
-    document.documentElement.append(style);
-  }
-
-  function applyFilter() {
-    ensureStyle();
-    for (const row of findRows()) {
-      const info = getChatInfo(row);
-      if (!info) continue;
-      const hide = enabled && !allowed.has(info.key);
-      row.classList.toggle("wascope-hidden-chat", hide);
+  function updateRow(row) {
+    if (!(row instanceof Element)) return;
+    const info = getChatInfo(row);
+    if (!info) return;
+    const shouldHide = settingsReady && enabled && !allowed.has(info.key);
+    if (row.classList.contains("wascope-hidden-chat") !== shouldHide) {
+      row.classList.toggle("wascope-hidden-chat", shouldHide);
     }
   }
 
-  function scheduleApply() {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(applyFilter, 80);
+  function processTree(node) {
+    if (!(node instanceof Element)) return;
+    const ownRow = node.matches(ROW_SELECTOR) ? node : node.closest(ROW_SELECTOR);
+    if (ownRow) updateRow(ownRow);
+    node.querySelectorAll(ROW_SELECTOR).forEach(updateRow);
   }
 
-  function observe() {
+  function attachRoot() {
     const root = chatContainer();
-    if (!root || (observer && observer.__root === root)) return;
-    observer?.disconnect();
-    observer = new MutationObserver(scheduleApply);
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
-    observer.__root = root;
+    if (!root || root === activeRoot) return;
+
+    rootObserver?.disconnect();
+    activeRoot = root;
+    root.classList.add("wascope-initializing");
+    rootObserver = new MutationObserver((mutations) => {
+      const changedRows = new Set();
+      for (const mutation of mutations) {
+        const target = mutation.target instanceof Element
+          ? mutation.target
+          : mutation.target.parentElement;
+        const parentRow = target?.closest?.(ROW_SELECTOR);
+        if (parentRow) changedRows.add(parentRow);
+
+        for (const added of mutation.addedNodes) {
+          if (added instanceof Element) {
+            if (added.matches(ROW_SELECTOR)) changedRows.add(added);
+            added.querySelectorAll(ROW_SELECTOR).forEach((row) => changedRows.add(row));
+          }
+        }
+      }
+      changedRows.forEach(updateRow);
+    });
+
+    rootObserver.observe(root, { childList: true, subtree: true });
+    rowsWithin(root).forEach(updateRow);
+    if (settingsReady) {
+      root.classList.remove("wascope-initializing");
+      rowsWithin(root).forEach(updateRow);
+    }
+  }
+
+  function applyAll() {
+    attachRoot();
+    if (!activeRoot) return;
+    rowsWithin(activeRoot).forEach(updateRow);
+    if (settingsReady) activeRoot.classList.remove("wascope-initializing");
   }
 
   function scanChats() {
-    observe();
-    return findRows().map(getChatInfo).filter(Boolean)
-      .filter((chat, index, array) => array.findIndex((item) => item.key === chat.key) === index);
+    attachRoot();
+    if (!activeRoot) return [];
+    const seen = new Set();
+    const chats = [];
+    for (const row of rowsWithin(activeRoot)) {
+      const info = getChatInfo(row);
+      if (info && !seen.has(info.key)) {
+        seen.add(info.key);
+        chats.push(info);
+      }
+    }
+    return chats;
   }
 
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.wascopeAllowed) allowed = new Set(changes.wascopeAllowed.newValue || []);
     if (changes.wascopeEnabled) enabled = Boolean(changes.wascopeEnabled.newValue);
-    scheduleApply();
+    applyAll();
   });
 
   browser.runtime.onMessage.addListener((message) => {
@@ -95,22 +139,34 @@
     if (message?.type === "WASCOPE_APPLY") {
       if (Array.isArray(message.allowed)) allowed = new Set(message.allowed);
       if (typeof message.enabled === "boolean") enabled = message.enabled;
-      scheduleApply();
+      applyAll();
       return Promise.resolve({ ok: true });
     }
     return undefined;
   });
 
+  ensureStyle();
+
+  // Watch only for the chat-list container being mounted or replaced.
+  documentObserver = new MutationObserver(attachRoot);
+  const observeDocument = () => {
+    if (document.documentElement) {
+      documentObserver.observe(document.documentElement, { childList: true, subtree: true });
+      attachRoot();
+    } else {
+      document.addEventListener("DOMContentLoaded", observeDocument, { once: true });
+    }
+  };
+  observeDocument();
+
+  // Load the saved allowlist on every page load/reload; no popup click is needed.
   browser.storage.local.get(["wascopeAllowed", "wascopeEnabled"]).then((data) => {
     allowed = new Set(data.wascopeAllowed || []);
     enabled = Boolean(data.wascopeEnabled);
-    observe();
-    applyFilter();
+    settingsReady = true;
+    applyAll();
+  }).catch(() => {
+    settingsReady = true;
+    applyAll();
   });
-
-  const pageObserver = new MutationObserver(() => {
-    observe();
-    scheduleApply();
-  });
-  pageObserver.observe(document.documentElement, { childList: true, subtree: true });
 })();
