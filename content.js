@@ -2,6 +2,8 @@
   if (window.__wascopeLoaded) return;
   window.__wascopeLoaded = true;
 
+  // Use the cross-browser chrome.* compatibility API (Firefox supports it too).
+  const api = globalThis.chrome;
   const STYLE_ID = "wascope-filter-style";
   const ROW_SELECTOR = '[data-testid="cell-frame-container"], [role="listitem"]';
   let allowed = new Set();
@@ -84,15 +86,10 @@
     }
     const info = getChatInfo(row);
     if (!info) return;
-    // Self-chat uses the same allowlist rule as every other chat.
     const shouldHide = settingsReady && enabled && !allowed.has(info.key);
-    if (row.classList.contains("wascope-hidden-chat") !== shouldHide) {
-      row.classList.toggle("wascope-hidden-chat", shouldHide);
-    }
+    row.classList.toggle("wascope-hidden-chat", shouldHide);
   }
 
-  // Move allowed chats ahead of other chat rows without rebuilding or cloning them.
-  // This keeps their original click handlers and WhatsApp row contents intact.
   function pinAllowedChats() {
     if (!settingsReady || !enabled || !activeRoot) return;
     const groups = new Map();
@@ -106,8 +103,6 @@
     for (const [parent, entries] of groups) {
       const firstUnpinned = entries.find((entry) => !entry.pinned)?.row;
       if (!firstUnpinned) continue;
-      // A pinned row needs moving only when it currently sits AFTER the
-      // first unpinned row. The old comparison checked the opposite direction.
       for (const entry of entries) {
         if (entry.pinned && entry.row !== firstUnpinned &&
             (firstUnpinned.compareDocumentPosition(entry.row) & Node.DOCUMENT_POSITION_FOLLOWING)) {
@@ -115,13 +110,6 @@
         }
       }
     }
-  }
-
-  function processTree(node) {
-    if (!(node instanceof Element)) return;
-    const ownRow = node.matches(ROW_SELECTOR) ? node : node.closest(ROW_SELECTOR);
-    if (ownRow) updateRow(ownRow);
-    node.querySelectorAll(ROW_SELECTOR).forEach(updateRow);
   }
 
   function attachRoot() {
@@ -155,10 +143,7 @@
     rootObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
     rowsWithin(root).forEach(updateRow);
     updateArchivedEntries(root);
-    if (settingsReady) {
-      root.classList.remove("wascope-initializing");
-      rowsWithin(root).forEach(updateRow);
-    }
+    if (settingsReady) root.classList.remove("wascope-initializing");
   }
 
   function applyAll() {
@@ -187,29 +172,30 @@
     return chats;
   }
 
-  browser.storage.onChanged.addListener((changes, area) => {
+  api.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.wascopeAllowed) allowed = new Set(changes.wascopeAllowed.newValue || []);
     if (changes.wascopeEnabled) enabled = Boolean(changes.wascopeEnabled.newValue);
     applyAll();
   });
 
-  browser.runtime.onMessage.addListener((message) => {
+  api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "WASCOPE_GET_CHATS") {
-      return Promise.resolve({ chats: scanChats() });
+      sendResponse({ chats: scanChats() });
+      return false;
     }
     if (message?.type === "WASCOPE_APPLY") {
       if (Array.isArray(message.allowed)) allowed = new Set(message.allowed);
       if (typeof message.enabled === "boolean") enabled = message.enabled;
       applyAll();
-      return Promise.resolve({ ok: true });
+      sendResponse({ ok: true });
+      return false;
     }
-    return undefined;
+    return false;
   });
 
   ensureStyle();
 
-  // Watch only for the chat-list container being mounted or replaced.
   documentObserver = new MutationObserver(attachRoot);
   const observeDocument = () => {
     if (document.documentElement) {
@@ -221,13 +207,15 @@
   };
   observeDocument();
 
-  // Load the saved allowlist on every page load/reload; no popup click is needed.
-  browser.storage.local.get(["wascopeAllowed", "wascopeEnabled"]).then((data) => {
+  api.storage.local.get(["wascopeAllowed", "wascopeEnabled"], (data) => {
+    const error = api.runtime.lastError;
+    if (error) {
+      settingsReady = true;
+      applyAll();
+      return;
+    }
     allowed = new Set(data.wascopeAllowed || []);
     enabled = Boolean(data.wascopeEnabled);
-    settingsReady = true;
-    applyAll();
-  }).catch(() => {
     settingsReady = true;
     applyAll();
   });
