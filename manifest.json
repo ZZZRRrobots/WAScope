@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WAScope",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Visually filter WhatsApp Web chats with a personal allowlist.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://web.whatsapp.com/*"],
