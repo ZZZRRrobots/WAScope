@@ -1,18 +1,53 @@
+// Cross-browser WebExtension API: chrome.* callback style works in Chrome,
+// Chromium and Firefox's chrome compatibility namespace.
+const api = globalThis.chrome;
 const $ = (id) => document.getElementById(id);
 let chats = [];
 let selected = new Set();
 let profiles = {};
 
+function storageGet(keys) {
+  return new Promise((resolve, reject) => {
+    api.storage.local.get(keys, (result) => {
+      const error = api.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(result || {});
+    });
+  });
+}
+
+function storageSet(values) {
+  return new Promise((resolve, reject) => {
+    api.storage.local.set(values, () => {
+      const error = api.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
+    });
+  });
+}
+
 function activeTab() {
-  return browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0]);
+  return new Promise((resolve, reject) => {
+    api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const error = api.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(tabs?.[0]);
+    });
+  });
 }
 
 async function sendToPage(type, extra = {}) {
   const tab = await activeTab();
-  if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://web.whatsapp.com/")) {
+  if (!tab?.id || !tab.url?.startsWith("https://web.whatsapp.com/")) {
     throw new Error("Open WhatsApp Web in the active tab first.");
   }
-  return browser.tabs.sendMessage(tab.id, { type, ...extra });
+  return new Promise((resolve, reject) => {
+    api.tabs.sendMessage(tab.id, { type, ...extra }, (response) => {
+      const error = api.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(response);
+    });
+  });
 }
 
 function updateCount() {
@@ -75,7 +110,7 @@ async function refreshChats() {
 }
 
 async function loadSettings() {
-  const data = await browser.storage.local.get(["wascopeAllowed", "wascopeProfiles"]);
+  const data = await storageGet(["wascopeAllowed", "wascopeProfiles"]);
   selected = new Set(data.wascopeAllowed || []);
   profiles = data.wascopeProfiles || {};
   renderProfiles();
@@ -97,7 +132,7 @@ $("saveProfile").addEventListener("click", async () => {
   const name = window.prompt("Name this profile:");
   if (!name || !name.trim()) return;
   profiles[name.trim()] = [...selected];
-  await browser.storage.local.set({ wascopeProfiles: profiles });
+  await storageSet({ wascopeProfiles: profiles });
   renderProfiles();
   $("profileSelect").value = name.trim();
   $("message").textContent = "Profile saved.";
@@ -105,7 +140,7 @@ $("saveProfile").addEventListener("click", async () => {
 
 $("apply").addEventListener("click", async () => {
   try {
-    await browser.storage.local.set({ wascopeAllowed: [...selected], wascopeEnabled: true });
+    await storageSet({ wascopeAllowed: [...selected], wascopeEnabled: true });
     await sendToPage("WASCOPE_APPLY", { allowed: [...selected], enabled: true });
     $("message").textContent = "Filter applied.";
   } catch (error) {
@@ -115,7 +150,7 @@ $("apply").addEventListener("click", async () => {
 
 $("showAll").addEventListener("click", async () => {
   try {
-    await browser.storage.local.set({ wascopeEnabled: false });
+    await storageSet({ wascopeEnabled: false });
     await sendToPage("WASCOPE_APPLY", { enabled: false });
     $("message").textContent = "All chats are visible.";
   } catch (error) {
@@ -124,6 +159,11 @@ $("showAll").addEventListener("click", async () => {
 });
 
 (async function init() {
-  await loadSettings();
-  await refreshChats();
+  try {
+    await loadSettings();
+    await refreshChats();
+  } catch (error) {
+    $("status").textContent = "Error";
+    $("message").textContent = error.message || "WAScope could not start.";
+  }
 })();
